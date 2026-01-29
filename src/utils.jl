@@ -20,6 +20,27 @@ function Base.relpath(filename, pkgdata::PkgData)
     return filename
 end
 
+function relpath_raw(filename, pkgdata::PkgData)
+    rawbase = pkgdata.info.basedir
+    if isabspath(filename)
+        # `Base.locate_package`, which is how `pkgdata` gets initialized, might strip pieces of the path.
+        # For example, on Travis macOS the paths returned by `abspath`
+        # can be preceded by "/private" which is not present in the value returned by `Base.locate_package`.
+        idx = findfirst(rawbase, filename)
+        if idx !== nothing
+            idx = first(idx)
+            if idx > 1
+                filename = filename[idx:end]
+            end
+            filename = relpath_safe(filename, rawbase)
+        end
+    elseif startswith(filename, "compiler")
+        # Core.Compiler's pkgid includes "compiler/" in the path
+        filename = relpath(filename, "compiler")
+    end
+    return filename
+end
+
 function iswritable(file::AbstractString)  # note this trashes the Base definition, but we don't need it
     return uperm(stat(file)) & 0x02 != 0x00
 end

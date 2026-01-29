@@ -54,6 +54,46 @@ environment variable to customize it.
 """
 const tracking_Main_includes = Ref(false)
 
+"""
+    Revise.path_mappings
+
+Global variable, a dictionary mapping source directories to target directories.
+When Revise would normally watch a file at `source_dir/subpath`, it will instead
+watch the file at `target_dir/subpath` if `source_dir` has a mapping.
+"""
+const path_mappings = Dict{String,String}()
+
+"""
+    apply_path_mappings(path::AbstractString) -> String
+
+Apply any registered path mappings to the given path. If a mapping exists
+for any prefix of the path, it will be replaced with the corresponding
+target directory.
+
+# Examples
+```julia
+Revise.add_path_mapping("/original/path", "/modified/path")
+Revise.apply_path_mappings("/original/path/subdir/file.jl")  # returns "/modified/path/subdir/file.jl"
+```
+"""
+function apply_path_mappings(path::AbstractString)
+    path = normpath(path)
+    for (source, target) in path_mappings
+        if startswith(path, source)
+            # Ensure we match directory boundaries to avoid partial matches
+            if length(path) == length(source)
+                # Exact match - replace entire path
+                return normpath(target)
+            elseif path[length(source)+1] == '/'
+                # Path continues beyond source - replace prefix, skip the leading slash
+                remaining = path[(length(source)+2):end]
+                return normpath(joinpath(target, remaining))
+            end
+        end
+    end
+    return path
+end
+
 include("relocatable_exprs.jl")
 include("types.jl")
 include("utils.jl")
@@ -1428,6 +1468,96 @@ function setup_atom(atommod::Module)::Nothing
             end
         end
     end
+    return nothing
+end
+
+"""
+    add_path_mapping(source_path::AbstractString, target_path::AbstractString)
+
+Add a path mapping that will be used in subsequent file operations in Revise.
+After adding a mapping from `source_path` => `target_path`, any files that would
+normally be watched at `source_path/subpath` will instead be watched at
+`target_path/subpath`.
+
+This allows you to keep the original package directories intact while having
+Revise watch for changes from a different location that can be written to.
+
+# Arguments
+- `source_path`: The original directory path to be redirected
+- `target_path`: The target directory where files should be watched instead
+
+# Examples
+```julia
+# Redirect Revise to watch files in /writable/copy instead of /readonly/original
+Revise.add_path_mapping("/readonly/original", "/writable/copy")
+
+# After this mapping, if Revise would watch "/readonly/original/MyPkg/src/main.jl"
+# it will instead watch "/writable/copy/MyPkg/src/main.jl"
+```
+
+!!! warning
+    The target directory and its subdirectories should contain the same file
+    structure as the source directory for Revise to work correctly.
+"""
+function add_path_mapping(source_path::AbstractString, target_path::AbstractString)
+    source_normalized = normpath(abspath(source_path))
+    target_normalized = normpath(abspath(target_path))
+
+    # Validate that both paths exist
+    if !isdir(source_normalized)
+        error("Source path does not exist or is not a directory: $source_normalized")
+    end
+    if !isdir(target_normalized)
+        error("Target path does not exist or is not a directory: $target_normalized")
+    end
+
+    path_mappings[source_normalized] = target_normalized
+
+    # Update existing file watchers for packages that are affected by this mapping
+    _update_watchers_for_mapping(source_normalized, target_normalized)
+
+    @info "Added path mapping: $source_normalized => $target_normalized"
+    return nothing
+end
+
+"""
+    _update_watchers_for_mapping(source_path, target_path)
+
+Internal function to update existing file watchers when a new path mapping is added.
+This ensures that packages loaded before the mapping was added will start watching
+the mapped locations.
+"""
+function _update_watchers_for_mapping(source_path::AbstractString, target_path::AbstractString)
+    # Find packages whose basedir is affected by this mapping
+    affected_packages = []
+
+    for (id, pkgdata) in pkgdatas
+        # We need the raw basedir here
+        base = pkgdata.info.basedir
+        if startswith(base, source_path)
+            # This package is affected by the mapping
+            push!(affected_packages, (id, pkgdata))
+        end
+    end
+
+    # Re-initialize watching for affected packages
+    for (id, pkgdata) in affected_packages
+        @debug "Updating watchers for package $id due to path mapping"
+
+        # Remove old watchers
+        # We need the raw basedir here
+        old_base = pkgdata.info.basedir
+        for dir in unique_dirs(srcfiles(pkgdata))
+            old_dir_full = joinpath(old_base, dir)
+            if haskey(watched_files, old_dir_full)
+                delete!(watched_files, old_dir_full)
+            end
+        end
+
+        # Add new watchers using the mapped paths
+        init_watching(pkgdata, srcfiles(pkgdata))
+    end
+
     return nothing
 end
 

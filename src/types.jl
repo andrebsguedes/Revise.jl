@@ -145,7 +145,7 @@ end
 
 # Abstraction interface for PkgData
 Base.PkgId(pkgdata::PkgData) = PkgId(pkgdata.info)
-CodeTracking.basedir(pkgdata::PkgData) = basedir(pkgdata.info)
+CodeTracking.basedir(pkgdata::PkgData) = apply_path_mappings(basedir(pkgdata.info))
 CodeTracking.srcfiles(pkgdata::PkgData) = srcfiles(pkgdata.info)
 
 is_same_file(a, b) = String(a) == String(b)

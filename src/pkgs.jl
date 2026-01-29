@@ -94,7 +94,9 @@ end
 
 function read_from_cache(pkgdata::PkgData, file::AbstractString)
     fi = fileinfo(pkgdata, file)
-    filep = joinpath(basedir(pkgdata), file)
+    # We need to use the raw base here
+    base = pkgdata.info.basedir
+    filep = joinpath(base, file)
     if fi.cachefile == basesrccache
         # Get the original path
         filec = get(cache_file_key, filep, filep)

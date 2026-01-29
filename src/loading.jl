@@ -53,7 +53,7 @@ function parse_pkg_files(id::PkgId)
                 for mpath in chi.modpath
                     mod = getfield(mod, Symbol(mpath))::Module
                 end
-                fname = relpath(chi.filename, pkgdata)
+                fname = relpath_raw(chi.filename, pkgdata)
                 # For precompiled packages, we can read the source later (whenever we need it)
                 # from the *.ji cachefile.
                 push!(pkgdata, fname=>FileInfo(mod, cachefile))
